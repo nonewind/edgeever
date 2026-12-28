@@ -1,6 +1,6 @@
 import { createMobileEdgeEverClient, type MobileEdgeEverClient } from "@edgeever/client/mobile";
 import { clearMobileAttachmentCache } from "./mobile-attachments";
-import { resolveInstanceUrlInput, type AuthSession, type AuthUser, type CloudInstanceInfo } from "@edgeever/shared/mobile-native";
+import { resolveInstanceUrlInput, type AuthSession, type AuthUser } from "@edgeever/shared/mobile-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { fetch as expoFetch } from "expo/fetch";
 import * as SecureStore from "expo-secure-store";
@@ -28,12 +28,6 @@ export type MobileSession = {
   user: AuthUser | null;
   /** Signed in with a recovery code: only the forced TOTP rebind screen may show. */
   mfaRebindRequired?: boolean;
-  /** Present when connected to a managed EdgeEver Cloud instance; absent on self-hosted instances. */
-  cloud?: CloudInstanceInfo | null;
-  readOnly?: boolean;
-  publicSharingEnabled?: boolean;
-  storageQuotaBytes?: number | null;
-  storageUsedBytes?: number | null;
 };
 
 export type MfaSignInInput = {
@@ -50,8 +44,6 @@ type SessionContextValue = {
   client: MobileEdgeEverClient | null;
   /** Throws the login error; `getMfaChallenge(error)` tells when a second step is needed. */
   signIn: (input: { baseUrl: string; username: string; password: string; locale?: string }) => Promise<void>;
-  /** Completes sign-in using a PKCE-exchanged bearer token. */
-  signInWithCloudToken: (input: { baseUrl: string; sessionToken: string }) => Promise<void>;
   /** Second login step. Uses a client without `onUnauthorized`, so a 401 never drops a session. */
   completeMfaSignIn: (input: MfaSignInInput) => Promise<void>;
   /** Replaces the restricted session with the rotated token returned by `confirmTotpSetup`. */
@@ -151,11 +143,6 @@ export const SessionProvider = ({ children }: { children: ReactNode }) => {
       token: authSession.sessionToken,
       user: authSession.user,
       ...(authSession.mfaRebindRequired ? { mfaRebindRequired: true } : {}),
-      ...(authSession.cloud ? { cloud: authSession.cloud } : {}),
-      ...(authSession.readOnly !== undefined ? { readOnly: authSession.readOnly } : {}),
-      ...(authSession.publicSharingEnabled !== undefined ? { publicSharingEnabled: authSession.publicSharingEnabled } : {}),
-      ...(authSession.storageQuotaBytes !== undefined ? { storageQuotaBytes: authSession.storageQuotaBytes } : {}),
-      ...(authSession.storageUsedBytes !== undefined ? { storageUsedBytes: authSession.storageUsedBytes } : {}),
     });
     void writeMobileLastInstanceUrl(baseUrl);
     void reportMobileTelemetry({ baseUrl, authToken: authSession.sessionToken });
@@ -173,17 +160,6 @@ export const SessionProvider = ({ children }: { children: ReactNode }) => {
     });
 
     await acceptAuthSession(baseUrl, authSession);
-  }, [acceptAuthSession]);
-
-  const signInWithCloudToken = useCallback(async (input: { baseUrl: string; sessionToken: string }) => {
-    const baseUrl = normalizeInstanceUrl(input.baseUrl);
-    const token = input.sessionToken.trim();
-    if (!token) {
-      throw new Error(MISSING_MOBILE_SESSION_MESSAGE);
-    }
-    const verifyClient = createMobileEdgeEverClient({ baseUrl, token, fetch: expoFetch as typeof fetch });
-    const authSession = await verifyClient.getSession();
-    await acceptAuthSession(baseUrl, { ...authSession, sessionToken: token });
   }, [acceptAuthSession]);
 
   const completeMfaSignIn = useCallback(async (input: MfaSignInInput) => {
@@ -212,11 +188,6 @@ export const SessionProvider = ({ children }: { children: ReactNode }) => {
       token,
       user: authSession?.user ?? current.user,
       ...(authSession?.mfaRebindRequired ? { mfaRebindRequired: true } : {}),
-      ...(authSession?.cloud ?? current.cloud ? { cloud: authSession?.cloud ?? current.cloud } : {}),
-      ...(authSession?.readOnly !== undefined ? { readOnly: authSession.readOnly } : current.readOnly !== undefined ? { readOnly: current.readOnly } : {}),
-      ...(authSession?.publicSharingEnabled !== undefined ? { publicSharingEnabled: authSession.publicSharingEnabled } : current.publicSharingEnabled !== undefined ? { publicSharingEnabled: current.publicSharingEnabled } : {}),
-      ...(authSession?.storageQuotaBytes !== undefined ? { storageQuotaBytes: authSession.storageQuotaBytes } : current.storageQuotaBytes !== undefined ? { storageQuotaBytes: current.storageQuotaBytes } : {}),
-      ...(authSession?.storageUsedBytes !== undefined ? { storageUsedBytes: authSession.storageUsedBytes } : current.storageUsedBytes !== undefined ? { storageUsedBytes: current.storageUsedBytes } : {}),
     });
   }, [persistSession, queryClient]);
 
@@ -237,12 +208,11 @@ export const SessionProvider = ({ children }: { children: ReactNode }) => {
       session,
       client,
       signIn,
-      signInWithCloudToken,
       completeMfaSignIn,
       finishMfaRebind,
       signOut,
     }),
-    [client, completeMfaSignIn, finishMfaRebind, isLoading, session, signIn, signInWithCloudToken, signOut]
+    [client, completeMfaSignIn, finishMfaRebind, isLoading, session, signIn, signOut]
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
